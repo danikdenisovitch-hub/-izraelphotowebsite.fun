@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() { return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function notBanned() { return !exists(/databases/$(database)/documents/bans/$(request.auth.uid)); }
+    match /photos/{id} {
+      allow read: if true;
+      allow create: if request.auth != null && notBanned() && request.resource.data.uid == request.auth.uid && request.resource.data.d.size() < 400000;
+      allow delete: if isAdmin() || (request.auth != null && resource.data.uid == request.auth.uid);
+    }
+    match /bans/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /admins/{id} {
+      allow read: if request.auth != null && request.auth.uid == id;
+      allow write: if false;
+    }
+  }
+}
