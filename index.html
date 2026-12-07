@@ -79,7 +79,7 @@ footer .rule{display:inline-block;margin-top:12px;font-weight:700;padding:10px 1
   </section>
 </main>
 
-<section class="card" id="admCard" hidden><h2>Админка</h2><div id="admLogin" class="pw"><input type="password" id="admPw" placeholder="Пароль" autocomplete="off"><button class="btn" id="admGo">Войти</button></div><div class="msg" id="admMsg"></div><div id="admList"></div></section>
+<section class="card" id="admCard" hidden><h2>Админка</h2><div id="admLogin" class="pw"><input type="email" id="admEmail" placeholder="Email админа" autocomplete="username"><input type="password" id="admPw" placeholder="Пароль" autocomplete="current-password"><button class="btn" id="admGo">Войти</button></div><div class="msg" id="admMsg"></div><div id="admList"></div></section>
 <footer>
   <p>izrael photo website — сайт, где можно публиковать фото про Израиль.</p>
   <p class="rule">Кто будет постить фото про Палестину, будет забанен.</p>
@@ -153,73 +153,92 @@ file.onchange=()=>{
 };
 </script>
 
-<script>
-(function(){
-const HASH='ad34af80f74ff15585af3193aadd4c720fb5fd0daef9e790201f164da812c1c4';
+<script type="module">
+// ====== 1. ВСТАВЬ СВОИ ДАННЫЕ FIREBASE (Project settings -> Your apps -> Web app) ======
+const firebaseConfig={apiKey:"ВСТАВЬ_СЮДА",authDomain:"ВСТАВЬ_СЮДА",projectId:"ВСТАВЬ_СЮДА",appId:"ВСТАВЬ_СЮДА"};
+// =========================================================================================
 const admCard=document.getElementById('admCard'),admMsg=document.getElementById('admMsg'),admList=document.getElementById('admList'),admLogin=document.getElementById('admLogin');
-let dbm=null,usr=null,myId=null,owner=false,adm=false,banned=new Set(),docs=[];
-const sg=document.createElement('div');sg.className='grid';sg.id='sgrid';sg.style.marginBottom='18px';grid.parentNode.insertBefore(sg,grid);
-async function sha(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-async function names(ids){try{const p=await usr.profiles(ids);return id=>(p[id]&&p[id].name)||'Участник'}catch(e){return()=>'Участник'}}
-function renderShared(){
+document.getElementById('admOpen').onclick=()=>{admCard.hidden=false;admCard.scrollIntoView({behavior:'smooth'})};
+if(firebaseConfig.apiKey.startsWith('ВСТАВЬ')){
+  document.getElementById('admGo').onclick=()=>{admMsg.textContent='Сначала вставь настройки Firebase в код (см. инструкцию).'};
+}else{
+const V='10.12.2',G='https://www.gstatic.com/firebasejs/'+V+'/';
+const {initializeApp}=await import(G+'firebase-app.js');
+const {getAuth,signInAnonymously,signInWithEmailAndPassword,onAuthStateChanged}=await import(G+'firebase-auth.js');
+const {getFirestore,collection,addDoc,deleteDoc,doc,setDoc,getDoc,onSnapshot,query,orderBy,limit}=await import(G+'firebase-firestore.js');
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+let me=null,adm=false,banned=new Set(),photos=[];
+const sg=document.createElement('div');sg.className='grid';sg.style.marginBottom='18px';grid.parentNode.insertBefore(sg,grid);
+async function checkAdmin(u){adm=false;try{if(u&&!u.isAnonymous){adm=(await getDoc(doc(db,'admins',u.uid))).exists()}}catch(e){}
+  admLogin.hidden=adm;admMsg.textContent=adm?'Ты вошёл как админ.':'';render()}
+onAuthStateChanged(auth,u=>{me=u;checkAdmin(u)});
+if(!auth.currentUser)signInAnonymously(auth).catch(()=>{});
+onSnapshot(collection(db,'bans'),s=>{banned=new Set(s.docs.map(d=>d.id));render()});
+onSnapshot(query(collection(db,'photos'),orderBy('at','desc'),limit(60)),s=>{photos=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+function render(){
   sg.textContent='';let any=false;
-  docs.filter(d=>!banned.has(d.id)).forEach(d=>(d.items||[]).forEach((it,k)=>{
+  photos.filter(p=>adm||!banned.has(p.uid)).forEach(p=>{
     any=true;const el=document.createElement('div');el.className='item';
-    const im=document.createElement('img');im.src='data:image/jpeg;base64,'+it.d;im.alt='Фото';
+    const im=document.createElement('img');im.src='data:image/jpeg;base64,'+p.d;im.alt='Фото';
     const bt=document.createElement('button');bt.className='btn sm';bt.textContent='Скачать';
-    bt.onclick=()=>save('israel-photo-'+(k+1)+'.jpg',new Blob([b2u(it.d)],{type:'image/jpeg'}),m2);
-    el.append(im,bt);sg.append(el)}));
+    bt.onclick=()=>save('israel-photo.jpg',new Blob([b2u(p.d)],{type:'image/jpeg'}),m2);
+    el.append(im,bt);
+    if(adm){
+      const del=document.createElement('button');del.className='btn sm alt';del.textContent='Удалить фото';
+      del.onclick=()=>deleteDoc(doc(db,'photos',p.id)).catch(()=>admMsg.textContent='Не удалось удалить.');
+      const bn=document.createElement('button');const b=banned.has(p.uid);
+      bn.className='btn sm'+(b?'':' red');bn.textContent=b?'Разбанить автора':'Забанить автора';
+      bn.onclick=()=>(b?deleteDoc(doc(db,'bans',p.uid)):setDoc(doc(db,'bans',p.uid),{at:Date.now()})).catch(()=>admMsg.textContent='Не удалось. Ты точно админ?');
+      el.append(del,bn)}
+    sg.append(el)});
   if(any)empty.style.display='none';
-  if(adm)renderAdm();
+  admList.textContent=adm?('Забанено: '+banned.size):'';
 }
-async function renderAdm(){
-  admList.textContent='';
-  const ids=[...new Set([...docs.map(d=>d.id),...banned])];
-  if(!ids.length){admList.textContent='Пока никто не загружал фото.';return}
-  const nm=await names(ids);
-  ids.forEach(id=>{
-    const d=docs.find(x=>x.id===id),isB=banned.has(id);
-    const r=document.createElement('div');r.className='row';
-    const t=document.createElement('span');t.textContent=nm(id)+' — фото: '+((d&&d.items||[]).length)+(isB?' (забанен)':'');
-    const b1=document.createElement('button');b1.className='btn'+(isB?'':' red');b1.textContent=isB?'Разбанить':'Забанить';
-    b1.onclick=async()=>{try{isB?await dbm.doc('bans/'+id).delete():await dbm.doc('bans/'+id).set({at:Date.now()})}catch(e){admMsg.textContent='Не удалось. Бан доступен только владельцу сайта.'}};
-    const b2=document.createElement('button');b2.className='btn alt';b2.textContent='Удалить фото';
-    b2.onclick=async()=>{try{await dbm.doc('photos/'+id).delete()}catch(e){admMsg.textContent='Не удалось удалить.'}};
-    r.append(t,b1,b2);admList.append(r)});
-}
-(async()=>{
-  try{dbm=await claude.use('db');usr=await claude.use('user')}catch(e){}
-  if(!dbm||!usr)return;
-  try{myId=await usr.id();owner=await usr.isOwner()}catch(e){}
-  try{
-    dbm.collection('bans').onSnapshot(s=>{banned=new Set(s.docs.map(d=>d.id));renderShared()},()=>{});
-    dbm.collection('photos').onSnapshot(s=>{docs=s.docs.map(d=>({id:d.id,items:(d.data()||{}).items||[]}));renderShared()},()=>{});
-  }catch(e){}
-})();
-const oldCh=file.onchange;
-function shrink(f){return new Promise(res=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,700/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.6).split(',')[1])};im.onerror=()=>res(null);im.src=u})}
+function shrink(f){return new Promise(r=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,700/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);r(c.toDataURL('image/jpeg',.7).split(',')[1])};im.onerror=()=>r(null);im.src=u})}
 file.onchange=async()=>{
-  if(!dbm||!myId){return oldCh()}
-  if(banned.has(myId)){m2.textContent='Ты заблокирован и не можешь загружать фото.';file.value='';return}
-  const mine=(docs.find(d=>d.id===myId)||{}).items||[];let items=mine.slice(),added=0;
+  if(!me){m2.textContent='Подожди секунду и попробуй снова.';return}
+  if(banned.has(me.uid)){m2.textContent='Ты заблокирован и не можешь загружать фото.';file.value='';return}
+  let added=0;
   for(const f of file.files){
     if(!ext[f.type])continue;const d=await shrink(f);if(!d)continue;
-    const next=items.concat([{id:Date.now()+'-'+added,d}]);
-    if(JSON.stringify(next).length>230000){m2.textContent='Достигнут лимит фото на одного участника.';break}
-    items=next;added++}
-  file.value='';
-  if(!added)return;
-  try{await dbm.doc('photos/'+myId).set({items});m2.textContent='Фото добавлено на сайт и видно всем!'}catch(e){m2.textContent='Не удалось загрузить фото (нужен вход в аккаунт с правом загрузки).'}
+    try{await addDoc(collection(db,'photos'),{uid:me.uid,d,at:Date.now()});added++}catch(e){m2.textContent='Не удалось загрузить фото (возможно, ты заблокирован).'}}
+  file.value='';if(added)m2.textContent='Фото добавлено на сайт и видно всем!';
 };
-document.getElementById('admOpen').onclick=()=>{admCard.hidden=false;admCard.scrollIntoView({behavior:'smooth'});document.getElementById('admPw').focus()};
 async function login(){
-  const v=document.getElementById('admPw').value;
-  if(await sha(v)!==HASH){admMsg.textContent='Неверный пароль.';return}
-  if(!owner){admMsg.textContent='Пароль верный, но банить может только владелец сайта: открой сайт со своего аккаунта Claude.';return}
-  adm=true;admLogin.hidden=true;admMsg.textContent='Ты вошёл как админ.';renderAdm();
+  try{await signInWithEmailAndPassword(auth,document.getElementById('admEmail').value.trim(),document.getElementById('admPw').value)}
+  catch(e){admMsg.textContent='Неверный email или пароль.'}
 }
 document.getElementById('admGo').onclick=login;
 document.getElementById('admPw').onkeydown=e=>{if(e.key==='Enter')login()};
+}
+</script>
+<script>
+// Локальное сохранение: фото остаются в этом браузере после перезагрузки (пока не подключён Firebase)
+(function(){
+const K='izrael_local_photos';let list=[];
+try{list=JSON.parse(localStorage.getItem(K)||'[]')}catch(e){}
+function persist(){try{localStorage.setItem(K,JSON.stringify(list));return true}catch(e){return false}}
+function card(it){
+  const el=document.createElement('div');el.className='item';
+  const im=document.createElement('img');im.src='data:image/jpeg;base64,'+it.d;im.alt='Фото';
+  const dl=document.createElement('button');dl.className='btn sm';dl.textContent='Скачать';
+  dl.onclick=()=>save('israel-photo.jpg',new Blob([b2u(it.d)],{type:'image/jpeg'}),m2);
+  const rm=document.createElement('button');rm.className='btn sm alt';rm.textContent='Удалить';
+  rm.onclick=()=>{list=list.filter(x=>x.id!==it.id);persist();el.remove();empty.style.display=grid.children.length?'none':'block'};
+  el.append(im,dl,rm);return el}
+list.forEach(it=>grid.append(card(it)));
+if(list.length)empty.style.display='none';
+function shrink(f){return new Promise(r=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,900/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);r(c.toDataURL('image/jpeg',.75).split(',')[1])};im.onerror=()=>r(null);im.src=u})}
+file.onchange=async()=>{
+  let added=0,full=false;
+  for(const f of file.files){
+    if(!ext[f.type])continue;const d=await shrink(f);if(!d)continue;
+    const it={id:Date.now()+'-'+added,d};list.unshift(it);
+    if(!persist()){list.shift();full=true;break}
+    grid.prepend(card(it));added++}
+  file.value='';empty.style.display=grid.children.length?'none':'block';
+  m2.textContent=full?'Память браузера заполнена, удали старые фото.':added?'Фото добавлено и сохранено в этом браузере!':'Выбери файл PNG, JPG, GIF или WEBP.';
+};
 })();
 </script>
 </body>
